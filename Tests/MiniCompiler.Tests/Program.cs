@@ -1,0 +1,91 @@
+var tests = new (string Name, Action Run)[]
+{
+    ("calls an integer function", () =>
+        AssertOutput(
+            "func suma(a, b) { return a + b; } print(suma(2, 3));",
+            "5")),
+    ("allows calls before a function declaration", () =>
+        AssertOutput(
+            "print(suma(2, 3)); func suma(a, b) { return a + b; }",
+            "5")),
+    ("emits greater-than-or-equal and less-than-or-equal", () =>
+        AssertOutput(
+            "print(3 >= 3); print(2 <= 3);",
+            "1",
+            "1")),
+    ("prints string literals and concatenations", () =>
+        AssertOutput(
+            "print(\"hello \" + \"compiler\");",
+            "hello compiler")),
+    ("rejects a wrong number of arguments", () =>
+        AssertError(
+            "func suma(a, b) { return a + b; } print(suma(2));",
+            "expects 2 arguments, got 1")),
+    ("rejects a non-integer function argument", () =>
+        AssertError(
+            "func suma(a, b) { return a + b; } print(suma(\"2\", 3));",
+            "argument 1 of function 'suma' must be an integer")),
+    ("rejects assignments to parameters before code generation", () =>
+        AssertError(
+            "func cambia(a) { a = 2; return a; }",
+            "Cannot assign to parameter 'a'")),
+    ("rejects functions without a return on every path", () =>
+        AssertError(
+            "func parcial(a) { if (a) { return 1; } }",
+            "must return a value on every path"))
+};
+
+var failures = new List<string>();
+foreach (var (name, run) in tests)
+{
+    try
+    {
+        run();
+        Console.WriteLine($"PASS {name}");
+    }
+    catch (Exception exception)
+    {
+        failures.Add($"{name}: {exception.Message}");
+        Console.WriteLine($"FAIL {name}: {exception.Message}");
+    }
+}
+
+if (failures.Count > 0)
+    throw new Exception($"{failures.Count} of {tests.Length} tests failed");
+
+static void AssertOutput(string source, params string[] expected)
+{
+    var originalOutput = Console.Out;
+    using var output = new StringWriter();
+    try
+    {
+        Console.SetOut(output);
+        MiniCompiler.CompileAndRun(source);
+    }
+    finally
+    {
+        Console.SetOut(originalOutput);
+    }
+
+    var actual = output.ToString()
+        .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    if (!actual.SequenceEqual(expected))
+    {
+        throw new Exception(
+            $"Expected [{string.Join(", ", expected)}], got [{string.Join(", ", actual)}]");
+    }
+}
+
+static void AssertError(string source, string expectedMessage)
+{
+    try
+    {
+        MiniCompiler.CompileAndRun(source);
+    }
+    catch (Exception exception) when (exception.Message.Contains(expectedMessage))
+    {
+        return;
+    }
+
+    throw new Exception($"Expected error containing '{expectedMessage}'");
+}
