@@ -20,6 +20,7 @@ public class SemanticAnalyzer
 
         _currentFunction = null;
         _variables = new Dictionary<string, Type>();
+        _parameters = new HashSet<string>();
         foreach (var statement in program.Statements)
         {
             if (statement is not FunctionDeclaration)
@@ -126,10 +127,6 @@ public class SemanticAnalyzer
                         $"Cannot assign to parameter '{assignment.Name}'");
 
                 var valueType = AnalyzeExpression(assignment.Value);
-                if (valueType != typeof(int))
-                    throw new Exception(
-                        $"Only integer variables are supported ('{assignment.Name}')");
-
                 if (_variables.TryGetValue(assignment.Name, out var existingType) &&
                     existingType != valueType)
                 {
