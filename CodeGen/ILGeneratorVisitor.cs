@@ -144,9 +144,9 @@ public class ILGeneratorVisitor
     private void EmitVariable(string name)
     {
         var symbol = _symbols.Resolve(name);
-        if (symbol is int argumentIndex)
+        if (symbol is ParameterSymbol parameter)
         {
-            _il.Emit(OpCodes.Ldarg, argumentIndex);
+            _il.Emit(OpCodes.Ldarg, parameter.Index);
             return;
         }
 
@@ -166,7 +166,7 @@ public class ILGeneratorVisitor
         if (_symbols.Exists(assignment.Name))
         {
             var symbol = _symbols.Resolve(assignment.Name);
-            if (symbol is int)
+            if (symbol is ParameterSymbol)
                 throw new Exception("Cannot assign to parameter");
 
             if (symbol is VariableSymbol local)
@@ -268,14 +268,19 @@ public class ILGeneratorVisitor
 
     private void EmitCall(CallExpr call)
     {
-        if (!_context.Functions.TryGetValue(call.FunctionName, out var function))
-            throw new Exception($"Function not defined: {call.FunctionName}");
+        var parameterTypes = call.Arguments
+            .Select(GetExpressionType)
+            .ToList();
+        var specialization = _context.GetOrCreateSpecialization(
+            call.FunctionName,
+            parameterTypes);
 
         foreach (var argument in call.Arguments)
             Emit(argument);
 
-        var method = function.Method
-            ?? throw new Exception($"Function method is missing: {call.FunctionName}");
+        var method = specialization.Method
+            ?? throw new Exception(
+                $"Function specialization is missing: {call.FunctionName}");
         _il.Emit(OpCodes.Call, method);
     }
 
@@ -287,11 +292,12 @@ public class ILGeneratorVisitor
             StringExpr => typeof(string),
             VariableExpr variable when _symbols.Resolve(variable.Name) is VariableSymbol symbol
                 => symbol.Type,
-            VariableExpr variable when _symbols.Resolve(variable.Name) is int
-                => typeof(int),
+            VariableExpr variable when _symbols.Resolve(variable.Name) is ParameterSymbol parameter
+                => parameter.Type,
             AssignmentExpr assignment => GetExpressionType(assignment.Value),
-            CallExpr call when _context.Functions.TryGetValue(call.FunctionName, out var function)
-                => function.ReturnType,
+            CallExpr call => _context.GetOrCreateSpecialization(
+                call.FunctionName,
+                call.Arguments.Select(GetExpressionType).ToList()).ReturnType,
             BinaryExpr { Operator.Type: TokenType.Plus } binary =>
                 GetExpressionType(binary.Left) == typeof(string) &&
                 GetExpressionType(binary.Right) == typeof(string)

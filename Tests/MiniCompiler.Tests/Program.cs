@@ -4,6 +4,19 @@ var tests = new (string Name, Action Run)[]
         AssertOutput(
             "func suma(a, b) { return a + b; } print(suma(2, 3));",
             "5")),
+    ("specializes one function for integers and strings", () =>
+        AssertOutput(
+            "func suma(a, b) { return a + b; } print(suma(2, 3)); print(suma(\"hola\", \" mundo\"));",
+            "5",
+            "hola mundo")),
+    ("passes string-specialized calls through another function", () =>
+        AssertOutput(
+            "func suma(a, b) { return a + b; } func combinar(a, b) { return suma(a, b); } print(combinar(\"hola\", \" mundo\"));",
+            "hola mundo")),
+    ("rejects mixed argument types for overloaded addition", () =>
+        AssertError(
+            "func suma(a, b) { return a + b; } print(suma(2, \"texto\"));",
+            "right operand of '+' must be an integer")),
     ("allows calls before a function declaration", () =>
         AssertOutput(
             "print(suma(2, 3)); func suma(a, b) { return a + b; }",
@@ -29,13 +42,13 @@ var tests = new (string Name, Action Run)[]
         AssertError(
             "func suma(a, b) { return a + b; } print(suma(2));",
             "expects 2 arguments, got 1")),
-    ("rejects a non-integer function argument", () =>
+    ("rejects strings passed to an integer-only function", () =>
         AssertError(
-            "func suma(a, b) { return a + b; } print(suma(\"2\", 3));",
-            "argument 1 of function 'suma' must be an integer")),
+            "func resta(a, b) { return a - b; } print(resta(\"2\", 3));",
+            "left operand of '-' must be an integer, got String")),
     ("rejects assignments to parameters before code generation", () =>
         AssertError(
-            "func cambia(a) { a = 2; return a; }",
+            "func cambia(a) { a = 2; return a; } print(cambia(1));",
             "Cannot assign to parameter 'a'")),
     ("rejects functions without a return on every path", () =>
         AssertError(
