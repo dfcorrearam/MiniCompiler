@@ -68,8 +68,16 @@ public class ILGeneratorVisitor
                 return;
 
             case BlockStmt block:
-                foreach (var child in block.Statements)
-                    EmitStatement(child);
+                EnterScope();
+                try
+                {
+                    foreach (var child in block.Statements)
+                        EmitStatement(child);
+                }
+                finally
+                {
+                    ExitScope();
+                }
                 return;
 
             case IfStmt conditional:

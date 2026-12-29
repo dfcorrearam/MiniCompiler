@@ -37,8 +37,7 @@ public static class MiniCompiler
                     specialization.ParameterTypes[i]);
             }
 
-            foreach (var bodyStatement in function.Body.Statements)
-                generator.EmitStatement(bodyStatement);
+            generator.EmitStatement(function.Body);
         }
 
         var mainMethod = new DynamicMethod(
