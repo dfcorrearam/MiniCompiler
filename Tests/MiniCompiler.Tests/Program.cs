@@ -38,6 +38,26 @@ var tests = new (string Name, Action Run)[]
         AssertError(
             "valor = 1; valor = \"texto\";",
             "Cannot assign String to Int32 variable 'valor'")),
+    ("allows a block-local variable inside its block", () =>
+        AssertOutput(
+            "{ temporal = 7; print(temporal); }",
+            "7")),
+    ("does not expose a block-local variable outside its block", () =>
+        AssertError(
+            "{ temporal = 7; } print(temporal);",
+            "Undefined variable 'temporal'")),
+    ("does not expose variables from a conditional block", () =>
+        AssertError(
+            "if (1) { temporal = 7; } print(temporal);",
+            "Undefined variable 'temporal'")),
+    ("does not expose variables from a function-local block", () =>
+        AssertError(
+            "func leer() { { temporal = 7; }; return temporal; } print(leer());",
+            "Undefined variable 'temporal'")),
+    ("keeps assignments to outer variables visible after a block", () =>
+        AssertOutput(
+            "valor = 1; { valor = 2; } print(valor);",
+            "2")),
     ("rejects a wrong number of arguments", () =>
         AssertError(
             "func suma(a, b) { return a + b; } print(suma(2));",

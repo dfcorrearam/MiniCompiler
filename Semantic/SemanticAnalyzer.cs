@@ -1,7 +1,7 @@
 public class SemanticAnalyzer
 {
     private readonly CompilationContext _context;
-    private Dictionary<string, Type> _variables = new();
+    private List<Dictionary<string, Type>> _scopes = new();
     private HashSet<string> _parameters = new();
     private FunctionSpecialization? _currentFunction;
 
@@ -13,7 +13,7 @@ public class SemanticAnalyzer
     public void Analyze(BlockStmt program)
     {
         _currentFunction = null;
-        _variables = new Dictionary<string, Type>();
+        _scopes = new List<Dictionary<string, Type>> { new() };
         _parameters = new HashSet<string>();
 
         foreach (var function in program.Statements.OfType<FunctionDeclaration>())
@@ -51,11 +51,11 @@ public class SemanticAnalyzer
 
         var function = specialization.Function;
         var oldFunction = _currentFunction;
-        var oldVariables = _variables;
+        var oldScopes = _scopes;
         var oldParameters = _parameters;
         specialization.IsAnalyzing = true;
         _currentFunction = specialization;
-        _variables = new Dictionary<string, Type>();
+        _scopes = new List<Dictionary<string, Type>> { new() };
         _parameters = new HashSet<string>();
 
         try
@@ -63,7 +63,7 @@ public class SemanticAnalyzer
             for (var i = 0; i < function.Parameters.Count; i++)
             {
                 var parameter = function.Parameters[i];
-                if (!_variables.TryAdd(parameter, specialization.ParameterTypes[i]))
+                if (!_scopes[0].TryAdd(parameter, specialization.ParameterTypes[i]))
                 {
                     throw new Exception(
                         $"Parameter '{parameter}' is duplicated in function '{function.Name}'");
@@ -72,8 +72,7 @@ public class SemanticAnalyzer
                 _parameters.Add(parameter);
             }
 
-            foreach (var statement in function.Declaration.Body.Statements)
-                AnalyzeStatement(statement);
+            AnalyzeStatement(function.Declaration.Body);
 
             if (!ReturnsOnEveryPath(function.Declaration.Body))
             {
@@ -87,7 +86,7 @@ public class SemanticAnalyzer
         {
             specialization.IsAnalyzing = false;
             _currentFunction = oldFunction;
-            _variables = oldVariables;
+            _scopes = oldScopes;
             _parameters = oldParameters;
         }
     }
@@ -97,8 +96,7 @@ public class SemanticAnalyzer
         switch (statement)
         {
             case BlockStmt block:
-                foreach (var child in block.Statements)
-                    AnalyzeStatement(child);
+                AnalyzeBlock(block);
                 break;
 
             case ExpressionStmt expression:
@@ -160,7 +158,7 @@ public class SemanticAnalyzer
                 return typeof(string);
 
             case VariableExpr variable:
-                if (_variables.TryGetValue(variable.Name, out var variableType))
+                if (TryResolveVariable(variable.Name, out var variableType))
                     return variableType;
                 throw new Exception($"Undefined variable '{variable.Name}'");
 
@@ -171,14 +169,21 @@ public class SemanticAnalyzer
                         $"Cannot assign to parameter '{assignment.Name}'");
 
                 var valueType = AnalyzeExpression(assignment.Value);
-                if (_variables.TryGetValue(assignment.Name, out var existingType) &&
-                    existingType != valueType)
+                if (TryResolveVariable(assignment.Name, out var existingType))
                 {
-                    throw new Exception(
-                        $"Cannot assign {valueType.Name} to {existingType.Name} variable '{assignment.Name}'");
+                    if (existingType != valueType)
+                    {
+                        throw new Exception(
+                            $"Cannot assign {valueType.Name} to {existingType.Name} variable '{assignment.Name}'");
+                    }
+
+                    AssignExistingVariable(assignment.Name, valueType);
+                }
+                else
+                {
+                    _scopes[^1].Add(assignment.Name, valueType);
                 }
 
-                _variables[assignment.Name] = valueType;
                 return valueType;
             }
 
@@ -247,6 +252,47 @@ public class SemanticAnalyzer
     {
         if (type != typeof(int))
             throw new Exception($"{context} must be an integer, got {type.Name}");
+    }
+
+    private void AnalyzeBlock(BlockStmt block)
+    {
+        _scopes.Add(new Dictionary<string, Type>());
+        try
+        {
+            foreach (var statement in block.Statements)
+                AnalyzeStatement(statement);
+        }
+        finally
+        {
+            _scopes.RemoveAt(_scopes.Count - 1);
+        }
+    }
+
+    private bool TryResolveVariable(string name, out Type type)
+    {
+        for (var i = _scopes.Count - 1; i >= 0; i--)
+        {
+            if (_scopes[i].TryGetValue(name, out type!))
+                return true;
+        }
+
+        type = null!;
+        return false;
+    }
+
+    private void AssignExistingVariable(string name, Type type)
+    {
+        for (var i = _scopes.Count - 1; i >= 0; i--)
+        {
+            if (!_scopes[i].ContainsKey(name))
+                continue;
+
+            _scopes[i][name] = type;
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Variable '{name}' was not found in the active scopes");
     }
 
     private static bool ReturnsOnEveryPath(BlockStmt block)
