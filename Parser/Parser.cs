@@ -21,7 +21,6 @@ public class Parser
 	
     	while (_current.Type != TokenType.EOF)
     	{
-        	Console.WriteLine($"TOKEN: {_current.Type}");
         	var stmt = ParseStatement();
         	statements.Add(stmt);
 	

@@ -77,9 +77,3 @@ public class SymbolTable
             	local);
 	}
 }
-
-public class ParameterSymbol
-{
-    public string Name;
-    public int Index;
-}

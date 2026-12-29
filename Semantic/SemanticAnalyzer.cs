@@ -1,226 +1,245 @@
 public class SemanticAnalyzer
 {
+    private readonly CompilationContext _context;
     private Dictionary<string, Type> _variables = new();
-	private Type? _currentReturnType;
-	private readonly CompilationContext _context;
-	private bool _insideFunction = false;
-	
-	public SemanticAnalyzer(CompilationContext context)
-	{
-    	_context = context;
-	}
+    private HashSet<string> _parameters = new();
+    private FunctionSymbol? _currentFunction;
+
+    public SemanticAnalyzer(CompilationContext context)
+    {
+        _context = context;
+    }
 
     public void Analyze(BlockStmt program)
-	{
-    	foreach (var stmt in program.Statements)
-    	{
-        	if (stmt is FunctionDeclaration)
-            	AnalyzeStatement(stmt);
-    	}
-	
-    	foreach (var stmt in program.Statements)
-    	{
-        	if (stmt is not FunctionDeclaration)
-            	AnalyzeStatement(stmt);
-    	}
-	}
-    
-    public Type GetExpressionType(Expr expr)
-	{
-    	return AnalyzeExpression(expr);
-	}
+    {
+        foreach (var statement in program.Statements)
+        {
+            if (statement is FunctionDeclaration function)
+                AnalyzeFunction(function);
+        }
 
-    private void AnalyzeStatement(Stmt stmt)
-	{
-    	if (stmt is ExpressionStmt es)
-    	{
-        	AnalyzeExpression(es.Expression);
-	
-        	if (es.Expression is AssignmentExpr a)
-        	{
-            	var valueType = AnalyzeExpression(a.Value);
-	
-            	if (_variables.TryGetValue(a.Name, out var existing))
-            	{
-                	if (existing != valueType)
-                	{
-                    	throw new Exception(
-                        	$"Type error: cannot assign {valueType} to {existing}");
-                	}
-            	}
-            	else
-            	{
-                	_variables[a.Name] = valueType;
-            	}
-        	}
-    	}
-    	
-    	if (stmt is FunctionDeclaration fd)
-		{
-			_insideFunction = true;
-    		var oldVars = new Dictionary<string, Type>(_variables);
-		
-    		var paramTypes = new List<Type>();
-		
-    		// 1. parámetros (por ahora int, consistente con add)
-    		for (int i = 0; i < fd.Parameters.Count; i++)
-    		{
-        		_variables[fd.Parameters[i]] = typeof(int);
-        		paramTypes.Add(typeof(int));
-    		}
-		
-    		_context.Functions[fd.Name].ParameterTypes = paramTypes;
-		
-    		// 2. inferir return type SOLO desde returns
-    		Type? returnType = null;
-		
-    		foreach (var s in fd.Body.Statements)
-    		{
-        		if (s is ReturnStmt returnStmt)
-        		{
-            		var t = AnalyzeExpression(returnStmt.Expression);
-		
-            		if (returnType == null)
-                		returnType = t;
-            		else if (returnType != t)
-                		throw new Exception(
-                    		$"Mixed return types in {fd.Name}: {returnType} vs {t}");
-        		}
-    		}
-		
-    		if (returnType == null)
-        		throw new Exception($"Function '{fd.Name}' missing return");
-		
-    		_context.Functions[fd.Name].ReturnType = returnType;
-		
-    		// 3. ahora sí analizar body (con contexto correcto)
-    		foreach (var s in fd.Body.Statements)
-    		{
-        		AnalyzeStatement(s);
-    		}
-		
-    		_variables = oldVars;
-    		_insideFunction = false;
-		}
-		
-		if (stmt is ReturnStmt rs)
-		{
-    		if (!_insideFunction)
-        		throw new Exception("return outside function");
-		
-    		var exprType = AnalyzeExpression(rs.Expression);
-		
-    		var fn = _context.Functions.Values
-        		.FirstOrDefault(f => f.ParameterTypes != null);
-		
-    		if (fn != null && fn.ReturnType != exprType)
-        		throw new Exception(
-            		$"Return type mismatch: expected {fn.ReturnType}, got {exprType}");
-		}
-	}
+        _currentFunction = null;
+        _variables = new Dictionary<string, Type>();
+        foreach (var statement in program.Statements)
+        {
+            if (statement is not FunctionDeclaration)
+                AnalyzeStatement(statement);
+        }
+    }
 
-    private Type AnalyzeExpression(Expr expr)
-	{
-    	if (expr is NumberExpr)
-        	return typeof(int);
-	
-    	if (expr is StringExpr)
-        	return typeof(string);
-	
-    	if (expr is VariableExpr v)
-    	{
-        	if (_variables.TryGetValue(v.Name, out var type))
-            	return type;
-	
-        	throw new Exception($"Undefined variable {v.Name}");
-    	}
-	
-    	if (expr is BinaryExpr b)
-    	{
-        	var leftType = AnalyzeExpression(b.Left);
-        	var rightType = AnalyzeExpression(b.Right);
-        	
-        	if (leftType != rightType)
-    			throw new Exception("Type mismatch in +");
-	
-        	switch (b.Operator.Type)
-        	{
-            	case TokenType.Plus:
-	
-                	if (leftType == typeof(int) && rightType == typeof(int))
-                    	return typeof(int);
-	
-                	if (leftType == typeof(string) || rightType == typeof(string))
-                    	return typeof(string);
-	
-                	throw new Exception(
-                    	$"Invalid '+' between {leftType} and {rightType}");
-	
-            	case TokenType.Minus:
-            	case TokenType.Star:
-            	case TokenType.Slash:
-	
-                	if (leftType == typeof(int) && rightType == typeof(int))
-                    	return typeof(int);
-	
-                	throw new Exception(
-                    	$"Invalid numeric operation between {leftType} and {rightType}");
-	
-            	default:
-                	return typeof(int);
-        	}
-    	}
-    	
-    	if (expr is CallExpr call)
-		{
-    		if (!_context.Functions.TryGetValue(call.FunctionName, out var fn))
-        		throw new Exception($"Undefined function {call.FunctionName}");
-		
-    		if (call.Arguments.Count != fn.Parameters.Count)
-        		throw new Exception(
-            		$"Function {call.FunctionName} expects {fn.Parameters.Count} args, got {call.Arguments.Count}");
-		
-    		for (int i = 0; i < call.Arguments.Count; i++)
-    		{
-        		var argType = AnalyzeExpression(call.Arguments[i]);
-        		var paramType = fn.ParameterTypes[i];
-		
-        		if (argType != paramType)
-        		{
-            		throw new Exception(
-                		$"Argument {i} type mismatch: expected {paramType}, got {argType}");
-        		}
-    		}
-		
-    		return fn.ReturnType;
-		}
-	
-    	return typeof(int);
-	}
-	
-	private bool HasReturn(List<Stmt> stmts)
-	{
-    	foreach (var s in stmts)
-    	{
-        	if (s is ReturnStmt)
-            	return true;
-	
-        	if (s is IfStmt ifs)
-        	{
-            	bool thenReturns = false;
-            	bool elseReturns = false;
-	
-            	if (ifs.ThenBranch is BlockStmt tb)
-                	thenReturns = HasReturn(tb.Statements);
-	
-            	if (ifs.ElseBranch is BlockStmt eb)
-                	elseReturns = HasReturn(eb.Statements);
-	
-            	if (thenReturns && elseReturns)
-                	return true;
-        	}
-    	}
-	
-    	return false;
-	}
+    public Type GetExpressionType(Expr expression)
+    {
+        return AnalyzeExpression(expression);
+    }
+
+    private void AnalyzeFunction(FunctionDeclaration function)
+    {
+        _currentFunction = _context.Functions[function.Name];
+        _variables = new Dictionary<string, Type>();
+        _parameters = new HashSet<string>();
+
+        foreach (var parameter in function.Parameters)
+        {
+            if (!_variables.TryAdd(parameter, typeof(int)))
+                throw new Exception(
+                    $"Parameter '{parameter}' is duplicated in function '{function.Name}'");
+            _parameters.Add(parameter);
+        }
+
+        foreach (var statement in function.Body.Statements)
+            AnalyzeStatement(statement);
+
+        if (!ReturnsOnEveryPath(function.Body))
+            throw new Exception(
+                $"Function '{function.Name}' must return a value on every path");
+    }
+
+    private void AnalyzeStatement(Stmt statement)
+    {
+        switch (statement)
+        {
+            case BlockStmt block:
+                foreach (var child in block.Statements)
+                    AnalyzeStatement(child);
+                break;
+
+            case ExpressionStmt expression:
+                AnalyzeExpression(expression.Expression);
+                break;
+
+            case PrintStmt print:
+                AnalyzeExpression(print.Expression);
+                break;
+
+            case IfStmt conditional:
+                RequireInteger(
+                    AnalyzeExpression(conditional.Condition),
+                    "if condition");
+                AnalyzeStatement(conditional.ThenBranch);
+                if (conditional.ElseBranch is not null)
+                    AnalyzeStatement(conditional.ElseBranch);
+                break;
+
+            case WhileStmt loop:
+                RequireInteger(
+                    AnalyzeExpression(loop.Condition),
+                    "while condition");
+                AnalyzeStatement(loop.Body);
+                break;
+
+            case ReturnStmt returnStatement:
+                if (_currentFunction is null)
+                    throw new Exception("return outside function");
+
+                RequireInteger(
+                    AnalyzeExpression(returnStatement.Expression),
+                    $"return value in function '{_currentFunction.Name}'");
+                break;
+
+            case FunctionDeclaration:
+                throw new Exception("Nested function declarations are not supported");
+
+            default:
+                throw new Exception($"Unsupported statement: {statement.GetType().Name}");
+        }
+    }
+
+    private Type AnalyzeExpression(Expr expression)
+    {
+        switch (expression)
+        {
+            case NumberExpr:
+                return typeof(int);
+
+            case StringExpr:
+                return typeof(string);
+
+            case VariableExpr variable:
+                if (_variables.TryGetValue(variable.Name, out var variableType))
+                    return variableType;
+                throw new Exception($"Undefined variable '{variable.Name}'");
+
+            case AssignmentExpr assignment:
+            {
+                if (_parameters.Contains(assignment.Name))
+                    throw new Exception(
+                        $"Cannot assign to parameter '{assignment.Name}'");
+
+                var valueType = AnalyzeExpression(assignment.Value);
+                if (valueType != typeof(int))
+                    throw new Exception(
+                        $"Only integer variables are supported ('{assignment.Name}')");
+
+                if (_variables.TryGetValue(assignment.Name, out var existingType) &&
+                    existingType != valueType)
+                {
+                    throw new Exception(
+                        $"Cannot assign {valueType.Name} to {existingType.Name} variable '{assignment.Name}'");
+                }
+
+                _variables[assignment.Name] = valueType;
+                return valueType;
+            }
+
+            case BinaryExpr binary:
+                return AnalyzeBinaryExpression(binary);
+
+            case UnaryExpr unary:
+                RequireInteger(
+                    AnalyzeExpression(unary.Right),
+                    $"operator '{unary.Operator.Text}'");
+                return typeof(int);
+
+            case CallExpr call:
+                if (!_context.Functions.TryGetValue(call.FunctionName, out var function))
+                    throw new Exception($"Undefined function '{call.FunctionName}'");
+
+                if (call.Arguments.Count != function.ParameterTypes.Count)
+                {
+                    throw new Exception(
+                        $"Function '{call.FunctionName}' expects {function.ParameterTypes.Count} arguments, got {call.Arguments.Count}");
+                }
+
+                for (var i = 0; i < call.Arguments.Count; i++)
+                {
+                    RequireInteger(
+                        AnalyzeExpression(call.Arguments[i]),
+                        $"argument {i + 1} of function '{call.FunctionName}'");
+                }
+
+                return function.ReturnType;
+
+            default:
+                throw new Exception($"Unsupported expression: {expression.GetType().Name}");
+        }
+    }
+
+    private Type AnalyzeBinaryExpression(BinaryExpr binary)
+    {
+        var leftType = AnalyzeExpression(binary.Left);
+        var rightType = AnalyzeExpression(binary.Right);
+
+        if (binary.Operator.Type == TokenType.Plus &&
+            leftType == typeof(string) &&
+            rightType == typeof(string))
+        {
+            return typeof(string);
+        }
+
+        RequireInteger(leftType, $"left operand of '{binary.Operator.Text}'");
+        RequireInteger(rightType, $"right operand of '{binary.Operator.Text}'");
+
+        return binary.Operator.Type switch
+        {
+            TokenType.Plus or TokenType.Minus or TokenType.Star or TokenType.Slash
+                => typeof(int),
+            TokenType.Greater or TokenType.Less or TokenType.GreaterEq or
+                TokenType.LessEq or TokenType.EqualsEquals or TokenType.AndAnd or
+                TokenType.OrOr => typeof(int),
+            _ => throw new Exception(
+                $"Unsupported binary operator '{binary.Operator.Text}'")
+        };
+    }
+
+    private static void RequireInteger(Type type, string context)
+    {
+        if (type != typeof(int))
+            throw new Exception($"{context} must be an integer, got {type.Name}");
+    }
+
+    private static bool ReturnsOnEveryPath(BlockStmt block)
+    {
+        foreach (var statement in block.Statements)
+        {
+            if (statement is ReturnStmt)
+                return true;
+
+            if (statement is IfStmt conditional &&
+                conditional.ElseBranch is not null &&
+                ReturnsOnEveryPath(conditional.ThenBranch) &&
+                ReturnsOnEveryPath(conditional.ElseBranch))
+            {
+                return true;
+            }
+
+            if (statement is BlockStmt nested && ReturnsOnEveryPath(nested))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool ReturnsOnEveryPath(Stmt statement)
+    {
+        return statement switch
+        {
+            BlockStmt block => ReturnsOnEveryPath(block),
+            ReturnStmt => true,
+            IfStmt conditional =>
+                conditional.ElseBranch is not null &&
+                ReturnsOnEveryPath(conditional.ThenBranch) &&
+                ReturnsOnEveryPath(conditional.ElseBranch),
+            _ => false
+        };
+    }
 }

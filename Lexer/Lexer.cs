@@ -10,8 +10,6 @@ public class Lexer
 	
 	public Token NextToken()
 	{
-    	Console.WriteLine($"LEX POS: {_pos}");
-	
     	// skip whitespace
     	while (_pos < _text.Length && char.IsWhiteSpace(_text[_pos]))
         	_pos++;
@@ -20,8 +18,6 @@ public class Lexer
         	return new Token(TokenType.EOF, "");
 	
     	char c = _text[_pos];
-	
-    	Console.WriteLine($"CHAR: {c}");
 	
     	// numbers
     	if (char.IsDigit(c))
