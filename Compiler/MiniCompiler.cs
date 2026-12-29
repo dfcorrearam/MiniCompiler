@@ -10,18 +10,32 @@ public static class MiniCompiler
         RegisterFunctions(program, context);
         new SemanticAnalyzer(context).Analyze(program);
 
-        foreach (var statement in program.Statements)
-        {
-            if (statement is not FunctionDeclaration function)
-                continue;
+        var specializations = context.Functions.Values
+            .SelectMany(function => function.Specializations.Values)
+            .ToList();
 
-            var symbol = context.Functions[function.Name];
+        foreach (var specialization in specializations)
+        {
+            specialization.Method = new DynamicMethod(
+                specialization.Function.Name,
+                specialization.ReturnType,
+                specialization.ParameterTypes.ToArray());
+        }
+
+        foreach (var specialization in specializations)
+        {
+            var function = specialization.Function.Declaration;
             var generator = new ILGeneratorVisitor(
-                symbol.Method!.GetILGenerator(),
+                specialization.Method!.GetILGenerator(),
                 context);
 
             for (var i = 0; i < function.Parameters.Count; i++)
-                generator.Symbols.DeclareParameter(function.Parameters[i], i);
+            {
+                generator.Symbols.DeclareParameter(
+                    function.Parameters[i],
+                    i,
+                    specialization.ParameterTypes[i]);
+            }
 
             foreach (var bodyStatement in function.Body.Statements)
                 generator.EmitStatement(bodyStatement);
@@ -56,17 +70,7 @@ public static class MiniCompiler
             if (context.Functions.ContainsKey(function.Name))
                 throw new Exception($"Function '{function.Name}' is already defined");
 
-            var symbol = new FunctionSymbol(
-                function.Name,
-                function.Parameters,
-                new DynamicMethod(
-                    function.Name,
-                    typeof(int),
-                    Enumerable.Repeat(typeof(int), function.Parameters.Count).ToArray()));
-
-            symbol.ParameterTypes = Enumerable
-                .Repeat(typeof(int), function.Parameters.Count)
-                .ToList();
+            var symbol = new FunctionSymbol(function);
             context.Functions.Add(function.Name, symbol);
         }
     }

@@ -3,7 +3,7 @@ public class SemanticAnalyzer
     private readonly CompilationContext _context;
     private Dictionary<string, Type> _variables = new();
     private HashSet<string> _parameters = new();
-    private FunctionSymbol? _currentFunction;
+    private FunctionSpecialization? _currentFunction;
 
     public SemanticAnalyzer(CompilationContext context)
     {
@@ -12,15 +12,26 @@ public class SemanticAnalyzer
 
     public void Analyze(BlockStmt program)
     {
-        foreach (var statement in program.Statements)
-        {
-            if (statement is FunctionDeclaration function)
-                AnalyzeFunction(function);
-        }
-
         _currentFunction = null;
         _variables = new Dictionary<string, Type>();
         _parameters = new HashSet<string>();
+
+        foreach (var function in program.Statements.OfType<FunctionDeclaration>())
+        {
+            if (!ReturnsOnEveryPath(function.Body))
+            {
+                throw new Exception(
+                    $"Function '{function.Name}' must return a value on every path");
+            }
+
+            if (function.Parameters.Distinct(StringComparer.Ordinal).Count() !=
+                function.Parameters.Count)
+            {
+                throw new Exception(
+                    $"Function '{function.Name}' has duplicate parameter names");
+            }
+        }
+
         foreach (var statement in program.Statements)
         {
             if (statement is not FunctionDeclaration)
@@ -33,26 +44,52 @@ public class SemanticAnalyzer
         return AnalyzeExpression(expression);
     }
 
-    private void AnalyzeFunction(FunctionDeclaration function)
+    private void AnalyzeFunction(FunctionSpecialization specialization)
     {
-        _currentFunction = _context.Functions[function.Name];
+        if (specialization.IsAnalyzed || specialization.IsAnalyzing)
+            return;
+
+        var function = specialization.Function;
+        var oldFunction = _currentFunction;
+        var oldVariables = _variables;
+        var oldParameters = _parameters;
+        specialization.IsAnalyzing = true;
+        _currentFunction = specialization;
         _variables = new Dictionary<string, Type>();
         _parameters = new HashSet<string>();
 
-        foreach (var parameter in function.Parameters)
+        try
         {
-            if (!_variables.TryAdd(parameter, typeof(int)))
+            for (var i = 0; i < function.Parameters.Count; i++)
+            {
+                var parameter = function.Parameters[i];
+                if (!_variables.TryAdd(parameter, specialization.ParameterTypes[i]))
+                {
+                    throw new Exception(
+                        $"Parameter '{parameter}' is duplicated in function '{function.Name}'");
+                }
+
+                _parameters.Add(parameter);
+            }
+
+            foreach (var statement in function.Declaration.Body.Statements)
+                AnalyzeStatement(statement);
+
+            if (!ReturnsOnEveryPath(function.Declaration.Body))
+            {
                 throw new Exception(
-                    $"Parameter '{parameter}' is duplicated in function '{function.Name}'");
-            _parameters.Add(parameter);
+                    $"Function '{function.Name}' must return a value on every path");
+            }
+
+            specialization.IsAnalyzed = true;
         }
-
-        foreach (var statement in function.Body.Statements)
-            AnalyzeStatement(statement);
-
-        if (!ReturnsOnEveryPath(function.Body))
-            throw new Exception(
-                $"Function '{function.Name}' must return a value on every path");
+        finally
+        {
+            specialization.IsAnalyzing = false;
+            _currentFunction = oldFunction;
+            _variables = oldVariables;
+            _parameters = oldParameters;
+        }
     }
 
     private void AnalyzeStatement(Stmt statement)
@@ -92,9 +129,16 @@ public class SemanticAnalyzer
                 if (_currentFunction is null)
                     throw new Exception("return outside function");
 
-                RequireInteger(
-                    AnalyzeExpression(returnStatement.Expression),
-                    $"return value in function '{_currentFunction.Name}'");
+                var returnType = AnalyzeExpression(returnStatement.Expression);
+                if (_currentFunction.HasInferredReturnType &&
+                    _currentFunction.ReturnType != returnType)
+                {
+                    throw new Exception(
+                        $"Function '{_currentFunction.Function.Name}' has mixed return types: {_currentFunction.ReturnType.Name} and {returnType.Name}");
+                }
+
+                _currentFunction.ReturnType = returnType;
+                _currentFunction.HasInferredReturnType = true;
                 break;
 
             case FunctionDeclaration:
@@ -151,20 +195,21 @@ public class SemanticAnalyzer
                 if (!_context.Functions.TryGetValue(call.FunctionName, out var function))
                     throw new Exception($"Undefined function '{call.FunctionName}'");
 
-                if (call.Arguments.Count != function.ParameterTypes.Count)
+                if (call.Arguments.Count != function.Parameters.Count)
                 {
                     throw new Exception(
-                        $"Function '{call.FunctionName}' expects {function.ParameterTypes.Count} arguments, got {call.Arguments.Count}");
+                        $"Function '{call.FunctionName}' expects {function.Parameters.Count} arguments, got {call.Arguments.Count}");
                 }
 
+                var parameterTypes = new List<Type>(call.Arguments.Count);
                 for (var i = 0; i < call.Arguments.Count; i++)
-                {
-                    RequireInteger(
-                        AnalyzeExpression(call.Arguments[i]),
-                        $"argument {i + 1} of function '{call.FunctionName}'");
-                }
+                    parameterTypes.Add(AnalyzeExpression(call.Arguments[i]));
 
-                return function.ReturnType;
+                var specialization = _context.GetOrCreateSpecialization(
+                    call.FunctionName,
+                    parameterTypes);
+                AnalyzeFunction(specialization);
+                return specialization.ReturnType;
 
             default:
                 throw new Exception($"Unsupported expression: {expression.GetType().Name}");
