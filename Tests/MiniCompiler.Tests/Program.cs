@@ -17,6 +17,14 @@ var tests = new (string Name, Action Run)[]
         AssertOutput(
             "print(\"hello \" + \"compiler\");",
             "hello compiler")),
+    ("concatenates and prints string variables", () =>
+        AssertOutput(
+            "saludo = \"hello\"; nombre = \"compiler\"; saludo = saludo + \" \"; print(saludo + nombre);",
+            "hello compiler")),
+    ("rejects assigning a string to an integer variable", () =>
+        AssertError(
+            "valor = 1; valor = \"texto\";",
+            "Cannot assign String to Int32 variable 'valor'")),
     ("rejects a wrong number of arguments", () =>
         AssertError(
             "func suma(a, b) { return a + b; } print(suma(2));",

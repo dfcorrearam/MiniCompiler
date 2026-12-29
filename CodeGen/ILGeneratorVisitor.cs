@@ -106,9 +106,7 @@ public class ILGeneratorVisitor
 
             case PrintStmt print:
                 Emit(print.Expression);
-                var type = IsStringExpression(print.Expression)
-                    ? typeof(string)
-                    : typeof(int);
+                var type = GetExpressionType(print.Expression);
                 var writeLine = typeof(Console).GetMethod(
                     nameof(Console.WriteLine),
                     new[] { type })
@@ -179,7 +177,10 @@ public class ILGeneratorVisitor
             }
         }
 
-        var variable = _symbols.Declare(assignment.Name, typeof(int), _il);
+        var variable = _symbols.Declare(
+            assignment.Name,
+            GetExpressionType(assignment.Value),
+            _il);
         _il.Emit(OpCodes.Stloc, variable.Local);
         _il.Emit(OpCodes.Ldloc, variable.Local);
     }
@@ -219,7 +220,7 @@ public class ILGeneratorVisitor
 
         switch (binary.Operator.Type)
         {
-            case TokenType.Plus when IsStringExpression(binary):
+            case TokenType.Plus when GetExpressionType(binary) == typeof(string):
                 var concat = typeof(string).GetMethod(
                     nameof(string.Concat),
                     new[] { typeof(string), typeof(string) })
@@ -278,15 +279,25 @@ public class ILGeneratorVisitor
         _il.Emit(OpCodes.Call, method);
     }
 
-    private static bool IsStringExpression(Expr expression)
+    private Type GetExpressionType(Expr expression)
     {
         return expression switch
         {
-            StringExpr => true,
+            NumberExpr => typeof(int),
+            StringExpr => typeof(string),
+            VariableExpr variable when _symbols.Resolve(variable.Name) is VariableSymbol symbol
+                => symbol.Type,
+            VariableExpr variable when _symbols.Resolve(variable.Name) is int
+                => typeof(int),
+            AssignmentExpr assignment => GetExpressionType(assignment.Value),
+            CallExpr call when _context.Functions.TryGetValue(call.FunctionName, out var function)
+                => function.ReturnType,
             BinaryExpr { Operator.Type: TokenType.Plus } binary =>
-                IsStringExpression(binary.Left) &&
-                IsStringExpression(binary.Right),
-            _ => false
+                GetExpressionType(binary.Left) == typeof(string) &&
+                GetExpressionType(binary.Right) == typeof(string)
+                    ? typeof(string)
+                    : typeof(int),
+            _ => typeof(int)
         };
     }
 }
